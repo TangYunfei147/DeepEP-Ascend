@@ -1,4 +1,7 @@
-// G1 V2. SHMEM f0eab21f, non-relay shared Jetty. Never consume a CQE here.
+// Bounded read-only CQE probe for W2 async replica GETs on Ascend950 UDMA
+// (non-relay, shared-Jetty safe; SHMEM commit f0eab21fc8c43279df1ffffc13fb50693c7f838d).
+// Never mutates SHMEM SQ/CQ state, doorbell, or cq_tail; retirement always uses
+// aclshmemx_udma_qp_quiet.
 #pragma once
 #if defined(DEEPEP_MEGAMOE_UDMA) && defined(__DAV_C310_VEC__)
 namespace MegaMoeImpl {

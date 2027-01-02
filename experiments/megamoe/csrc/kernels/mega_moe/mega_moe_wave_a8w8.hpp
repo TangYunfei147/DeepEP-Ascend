@@ -937,16 +937,17 @@ __aicore__ inline void MegaMoeA8W8Wave<TemplateMegaMoeA8W8WaveTypeFunc>::Dispatc
     const uint32_t home = weightWorkers ? replica_.desc[MegaMoeBalance::kHomeExperts] : 0U;
     const uint32_t physicalSlots = weightWorkers ? replica_.desc[MegaMoeBalance::kPhysicalExperts] : 0U;
     const bool useWindow = MegaMoeBalance::UseForwardReplicaWindow(weightWorkers, k_, params_.tilingData->hiddenDim / 2);
-    // G1 must never fall back to MTE replica reads, or to an all-slot SQ.
+    // Full-UDMA FlexBal forward must stay on the 56-QP window path (never
+    // fall back to MTE replica reads or the all-slot SQ schedule).
     // One 4-WQE W1 aggregate needs 256 bytes. Dispatch excluded a full
     // 256-index page and the staged WQEs have been copied before returning.
     static_assert(MAX_DISPATCH_BUFFER_COUNT >= 4);
     W2Probe w2{};
-    const bool g1V2 = MegaMoeTransport::W8A8StageMask(params_.tilingData->udmaStages) == 31U &&
-                      replica_.desc && (worldSize_ == 32U || worldSize_ == 64U);
-    if (g1V2 && (blockNum_ != 32U || weightWorkers != 24U || !useWindow ||
-                 aclshmemi_udma_qp_info_fetch()->qp_num != 56U || !useAsyncUrma ||
-                 !params_.workspaceInfo.dispatchStaging || !home || physicalSlots != 2U * home)) trap();
+    const bool useW2Probe = MegaMoeTransport::W8A8StageMask(params_.tilingData->udmaStages) == 31U &&
+                            replica_.desc && (worldSize_ == 32U || worldSize_ == 64U);
+    if (useW2Probe && (blockNum_ != 32U || weightWorkers != 24U || !useWindow ||
+                       aclshmemi_udma_qp_info_fetch()->qp_num != 56U || !useAsyncUrma ||
+                       !params_.workspaceInfo.dispatchStaging || !home || physicalSlots != 2U * home)) trap();
     const auto lookupReplica = [&](uint32_t slot) __aicore__ -> int32_t {
         auto* map = reinterpret_cast<__gm__ int32_t*>(replica_.desc[MegaMoeBalance::kPhysicalMap]);
         return ReadGmByPassDCache(map + rankId_ * physicalSlots + slot);
@@ -958,7 +959,7 @@ __aicore__ inline void MegaMoeA8W8Wave<TemplateMegaMoeA8W8WaveTypeFunc>::Dispatc
         params_.tilingData->hiddenDim / 2U);
     const auto submit = [&](uint32_t slot, uint32_t expert, uint32_t matrix, uint32_t begin, uint32_t end) __aicore__ {
         const bool remote = SubmitForwardReplicaGet(slot, expert, matrix, begin, end, weightWorkers);
-        if (g1V2 && remote && matrix == 1U) {
+        if (useW2Probe && remote && matrix == 1U) {
             const uint32_t step = MegaMoeBalance::ForwardReplicaGetRows(
                 weightWorkers, k_, params_.tilingData->hiddenDim / 2, matrix);
             w2.Capture(expert / home, ForwardWeightUdmaQueue(params_, blockNum_, blockIdx_),
@@ -972,7 +973,7 @@ __aicore__ inline void MegaMoeA8W8Wave<TemplateMegaMoeA8W8WaveTypeFunc>::Dispatc
         MegaMoeTrainTimerPassiveScope timer(trainingTimer_, MegaMoeTrainTimer::AIV_OWNER_W1_PUSH,
                                             slot, begin, end - begin, weightQp, 256, 256, matrix ? f : k_,
                                             matrix ? k_ : f, 0x4712U, owner);
-        const bool tracked = g1V2 && matrix == 1U && owner != rankId_;
+        const bool tracked = useW2Probe && matrix == 1U && owner != rankId_;
         if (tracked) w2.Check(owner, weightQp);
         aclshmemx_udma_qp_quiet(static_cast<int>(owner), weightQp);
         if (tracked) {

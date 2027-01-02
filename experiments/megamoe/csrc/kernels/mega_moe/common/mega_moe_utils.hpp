@@ -44,21 +44,25 @@ __aicore__ inline uint32_t ForwardUdmaQueueForOwner(const Params& params, uint32
 {
     const auto* tiling = params.tilingData;
     if (params.workspaceInfo.combineRowsReady == nullptr) return owner;
-    if (GetBlockNum() == 32U) {
-        // Exp1 G1 (24:8): 24 EVEN QPs (0,2..46) for owner 0..23 + 8 ODD QPs (1,3..15) for owner 24..31.
-        return owner < 24U ? (owner << 1U) : (((owner - 24U) << 1U) | 1U);
+#if defined(DEEPEP_MEGAMOE_W8A8_TRAINING_FORWARD) && defined(__DAV_C310_VEC__)
+    if (GetBlockNum() == 32U && aclshmemi_udma_qp_info_fetch()->qp_num == 56U) {
+        return W8A8ForwardTokenUdmaQueue(owner, params.workspaceInfo.trainingRank, tiling->epWorldSize,
+                                         tiling->dispatchRanksPerNode, 32U, tiling->bs);
     }
+#endif
     return W8A8UdmaQueueForOwner(owner, params.workspaceInfo.trainingRank, tiling->epWorldSize,
                                  tiling->dispatchRanksPerNode, GetBlockNum());
 }
 
 __aicore__ inline uint32_t ForwardWeightUdmaQueue(const Params& params, uint32_t blockNum, uint32_t blockIdx)
 {
-    (void)params;
-    if (blockNum == 32U) {
-        // Exp1 G1 disjoint Weight QPs in 0..55: 4 EVEN (48,50,52,54) + 20 ODD (17,19..55).
-        return blockIdx < 4U ? (48U + (blockIdx << 1U)) : (17U + ((blockIdx - 4U) << 1U));
+#if defined(DEEPEP_MEGAMOE_W8A8_TRAINING_FORWARD) && defined(__DAV_C310_VEC__)
+    if (blockNum == 32U && aclshmemi_udma_qp_info_fetch()->qp_num == 56U) {
+        return W8A8ForwardWeightUdmaQueue(blockNum, blockIdx, params.tilingData->bs);
     }
+#else
+    (void)params;
+#endif
     return blockNum + blockIdx;
 }
 #endif
